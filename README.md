@@ -46,14 +46,6 @@ Python computes the peak, threshold crossings, and interval facts. The LLM recei
 
 The benchmark evaluates the forecasting model and intervals. Tests exercise the LLM response contract with mocked responses. Live model output has yet to be evaluated.
 
-## Résumé entry
-
-**ShiftCast — Day-Ahead Demand Forecasting and LLM Briefing** · Python, time-series ML, Ollama, JavaScript
-
-- Built a day-ahead demand forecasting pipeline on 17,379 public Capital Bikeshare records. Reduced hourly MAE by **23.4%** against a prior-week baseline across **2,168 observed hours** in a chronological holdout.
-- Built an interactive demand replay with calibrated prediction intervals and integrated a local LLM that prioritizes validated evidence for operator briefs, with a rule-based fallback.
-
-For an interview, explain how you prevented same-day leakage, why the baseline repeats the same hour a week earlier, and why you report measured coverage alongside MAE. Change the planning threshold during the demo and explain which decisions remain deterministic.
 
 ## Data attribution
 
