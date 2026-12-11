@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShiftCast | Demand replay</title>
+<style>
+:root{color-scheme:dark;--bg:#101713;--panel:#18231e;--border:#324138;--ink:#eff8ee;--muted:#b0c0b5;--mint:#a8f2af;--gold:#f0c28b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}main{width:min(1120px,100% - 32px);margin:42px auto 64px}
+header{display:flex;gap:24px;align-items:end;justify-content:space-between;margin-bottom:24px}h1{font-size:clamp(2.8rem,7vw,5rem);letter-spacing:-.07em;margin:0;color:var(--mint);line-height:1.04}h2{margin:0;font-size:1.25rem}p{color:var(--muted);margin:.5rem 0;line-height:1.5}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:12px}.card,.panel{background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:20px}.metric{font-size:clamp(1.6rem,4vw,2.6rem);font-weight:700;font-variant-numeric:tabular-nums}.card p{font-size:.86rem;margin-bottom:0}
+.controls,.legend{display:flex;flex-wrap:wrap;gap:14px}.controls{margin:20px 0}label{display:grid;gap:6px;color:var(--muted);font-size:.85rem}input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:9px 12px}input{width:132px}
+.legend{color:var(--muted);font-size:.8rem;gap:16px;margin:12px 0}.legend span::before{content:"";display:inline-block;width:11px;height:4px;background:var(--swatch);margin:0 5px 3px 0}canvas{display:block;width:100%;height:320px}details{margin-top:20px}summary{cursor:pointer;color:var(--mint)}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;margin-top:10px;font-size:.9rem;text-align:right;font-variant-numeric:tabular-nums}th,td{padding:8px 10px;border-bottom:1px solid var(--border)}th:first-child,td:first-child{text-align:left}
+a{color:var(--mint)}.brief{margin-top:12px}.brief ul{padding-left:20px;margin-bottom:0}.brief li{margin:8px 0}footer{margin-top:20px;font-size:.85rem}@media(max-width:620px){header{display:block}.card,.panel{padding:14px}.metrics{grid-template-columns:1fr;gap:8px}.card p{margin-top:0}canvas{height:260px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div><h1>ShiftCast</h1><p>Day-ahead demand for Capital Bikeshare</p></div>
+  <p>Historical replay · Oct–Dec 2012</p>
+</header>
+<section class="metrics" aria-label="Holdout performance">
+  <article class="card"><h2>Forecast MAE</h2><div class="metric" id="mae"></div><p id="comparison"></p></article>
+  <article class="card"><h2>Interval coverage</h2><div class="metric" id="coverage"></div><p>90% target on calibration data</p></article>
+  <article class="card"><h2>Observed test hours</h2><div class="metric" id="hours"></div><p id="days"></p></article>
+</section>
+<section class="panel" aria-labelledby="chart-title">
+  <h2 id="chart-title">Hourly rentals</h2>
+  <div class="controls">
+    <label>Replay date <select id="day"></select></label>
+    <label>Planning threshold <input id="capacity" type="number" value="500" min="1" max="1500" step="1"></label>
+  </div>
+  <div class="legend" aria-hidden="true">
+    <span style="--swatch:#a8f2af">Forecast</span><span style="--swatch:#eff8ee">Observed</span>
+    <span style="--swatch:#466954">Forecast interval</span><span style="--swatch:#f0c28b">Planning threshold</span>
+  </div>
+  <canvas id="chart" role="img" aria-label="Hourly demand chart. Exact values are available in the table below."></canvas>
+  <details><summary>View hourly data</summary><div class="scroll">
+    <table aria-label="Hourly demand data"><thead><tr><th>Hour</th><th>Forecast</th><th>Interval</th><th>Observed</th><th>Baseline</th></tr></thead>
+    <tbody id="values"></tbody></table>
+  </div></details>
+</section>
+<section class="panel brief"><h2>Planning flags</h2><p>Review hours where forecast demand could cross your planning threshold.</p>
+<ul id="flags" aria-live="polite"></ul></section>
+<section class="panel brief" id="saved" hidden>
+  <h2>Saved operations brief</h2><p id="brief-source"></p><ul id="brief-facts"></ul>
+</section>
+<footer><p>Missing observations appear as gaps. The planning threshold is a what-if input. <a href="https://doi.org/10.24432/C5W894">UCI Bike Sharing dataset</a></p></footer>
+</main>
+<script>
+const replay = /* REPLAY_DATA */ null;
+const byId = (id) => document.getElementById(id);
+const chart = byId("chart");
+const dater = byId("day");
+const capacity = byId("capacity");
+const percent = (value) => (value * 100).toFixed(1) + "%";
+const hourLabel = (hour) => String(hour).padStart(2, "0") + ":00";
+
+function draw(rows, limit) {
+  const {width, height} = chart.getBoundingClientRect();
+  const ratio = window.devicePixelRatio || 1;
+  chart.width = width * ratio;
+  chart.height = height * ratio;
+  const ctx = chart.getContext("2d");
+  ctx.scale(ratio, ratio);
+  const left = 43, top = 16, bottom = height - 33, right = width - 17;
+  const max = Math.ceil(Math.max(limit, ...rows.map(r => Math.max(r.upper, r.actual ?? 0))) / 100) * 100;
+  const x = hour => left + (right - left) * hour / 23;
+  const y = value => bottom - (bottom - top) * value / max;
+  ctx.font = "11px system-ui";
+  for (let i = 0; i <= 4; i++) {
+    const tick = max * i / 4;
+    ctx.beginPath(); ctx.moveTo(left, y(tick)); ctx.lineTo(right, y(tick));
+    ctx.strokeStyle = "#324138"; ctx.stroke();
+    ctx.textAlign = "right"; ctx.fillStyle = "#b0c0b5";
+    ctx.fillText(Math.round(tick), left - 7, y(tick) + 4);
+  }
+  ctx.textAlign = "center";
+  for (const hour of [0, 4, 8, 12, 16, 20, 23]) ctx.fillText(hourLabel(hour), x(hour), bottom + 22);
+  ctx.beginPath();
+  ctx.moveTo(x(0), y(rows[0].upper));
+  rows.forEach(row => ctx.lineTo(x(row.hour), y(row.upper)));
+  [...rows].reverse().forEach(row => ctx.lineTo(x(row.hour), y(row.lower)));
+  ctx.closePath(); ctx.fillStyle = "#466954"; ctx.fill();
+  ctx.beginPath(); ctx.moveTo(left, y(limit)); ctx.lineTo(right, y(limit));
+  ctx.setLineDash([5, 5]); ctx.strokeStyle = "#f0c28b"; ctx.stroke(); ctx.setLineDash([]);
+  for (const [key, color] of [["forecast", "#a8f2af"], ["actual", "#eff8ee"]]) {
+    ctx.beginPath(); ctx.strokeStyle = color; ctx.lineWidth = 2;
+    let connected = false;
+    for (const row of rows) {
+      if (row[key] === null) { connected = false; continue; }
+      if (connected) ctx.lineTo(x(row.hour), y(row[key]));
+      else ctx.moveTo(x(row.hour), y(row[key]));
+      connected = true;
+    }
+    ctx.stroke();
+    ctx.fillStyle = color;
+    for (const row of rows) {
+      if (row[key] !== null) {
+        ctx.beginPath(); ctx.arc(x(row.hour), y(row[key]), 2, 0, 2 * Math.PI); ctx.fill();
+      }
+    }
+  }
+}
+
+function render() {
+  const rows = replay.days[dater.value];
+  const limit = capacity.validity.valid && capacity.value ? capacity.valueAsNumber : 500;
+  const above = rows.filter(row => row.forecast > limit);
+  const watch = rows.filter(row => row.forecast <= limit && row.upper > limit);
+  const peak = rows.reduce((a, b) => a.forecast >= b.forecast ? a : b);
+  const items = [
+    `Peak forecast is ${peak.forecast} rentals at ${hourLabel(peak.hour)}.`,
+    `${above.length} forecast hours exceed ${limit} rentals${above.length ? " beginning at " + hourLabel(above[0].hour) : ""}.`,
+    `${watch.length} additional hours cross the threshold at the upper bound only.`
+  ];
+  byId("flags").replaceChildren(...items.map(value => {
+    const li = document.createElement("li"); li.textContent = value; return li;
+  }));
+  byId("values").replaceChildren(...rows.map(row => {
+    const tr = document.createElement("tr");
+    for (const value of [hourLabel(row.hour), row.forecast, `${row.lower}–${row.upper}`,
+                         row.actual ?? "Missing", row.baseline]) tr.insertCell().textContent = value;
+    return tr;
+  }));
+  byId("saved").hidden = !replay.brief
+    || dater.value !== replay.initial.day || limit !== replay.initial.capacity;
+  draw(rows, limit);
+}
+
+const metrics = replay.metrics;
+byId("mae").textContent = metrics.forecast_mae.toFixed(1);
+byId("comparison").textContent = metrics.baseline_mae.toFixed(1) + " baseline MAE · " + percent(metrics.mae_reduction) + " reduction";
+byId("coverage").textContent = percent(metrics.coverage);
+byId("hours").textContent = metrics.test_hours.toLocaleString();
+byId("days").textContent = metrics.test_days + " calendar days in replay";
+for (const date of Object.keys(replay.days)) dater.add(new Option(date, date));
+dater.value = replay.initial.day;
+capacity.value = replay.initial.capacity;
+if (replay.brief) {
+  byId("brief-source").textContent = replay.brief.source;
+  for (const item of replay.brief.evidence) {
+    const li = document.createElement("li");
+    li.textContent = item.text + " [" + item.id + "]";
+    byId("brief-facts").append(li);
+  }
+}
+dater.addEventListener("change", render);
+capacity.addEventListener("input", render);
+new ResizeObserver(render).observe(chart);
+render();
+</script>
+</body>
+</html>
